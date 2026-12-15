@@ -9,7 +9,7 @@ import pyspark
 from pyspark.sql import SparkSession, functions as F, types as T
 
 KAFKA = os.getenv("KAFKA", "localhost:9092")
-PG = dict(host="/tmp/evpg", port=5433, user="ev", dbname="ev")
+PG = dict(host=os.getenv("PGHOST", "/tmp/evpg"), port=int(os.getenv("PGPORT", 5433)), user="ev", dbname="ev")
 CKPT = os.getenv("CKPT", "run/spark-ckpt")
 TOPIC = os.getenv("TOPIC", "wiki.changes")
 TABLE = os.getenv("TABLE", "wiki_window_counts")

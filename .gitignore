@@ -6,3 +6,4 @@ __pycache__/
 .venv-af/
 dbt/target/
 dbt/logs/
+bin-ingestor-linux

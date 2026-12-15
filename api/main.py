@@ -13,9 +13,11 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, H
 
 # maxconn = 40 matches the default threadpool size for sync FastAPI routes; a smaller
 # pool raises PoolError (HTTP 500) when more than maxconn cache misses run at once.
+# minconn = 0: connect lazily, so the API starts even if Postgres is not up yet.
 pool = psycopg2.pool.ThreadedConnectionPool(
-    2, 40, host="/tmp/evpg", port=5433, user="ev", dbname="ev")
-r = redis.Redis(port=int(os.getenv("REDIS_PORT", 6380)), decode_responses=True)
+    0, 40, host=os.getenv("PGHOST", "/tmp/evpg"), port=int(os.getenv("PGPORT", 5433)), user="ev", dbname="ev")
+r = redis.Redis(host=os.getenv("REDIS_HOST", "localhost"), port=int(os.getenv("REDIS_PORT", 6380)),
+                decode_responses=True)
 TTL = 5
 
 HITS = Counter("api_cache_total", "cache lookups", ["result"])

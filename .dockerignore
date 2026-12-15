@@ -1,0 +1,9 @@
+.tools
+.venv
+.venv-af
+run
+dbt
+airflow
+docs
+.git
+**/__pycache__
