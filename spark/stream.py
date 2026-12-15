@@ -11,6 +11,8 @@ from pyspark.sql import SparkSession, functions as F, types as T
 KAFKA = os.getenv("KAFKA", "localhost:9092")
 PG = dict(host="/tmp/evpg", port=5433, user="ev", dbname="ev")
 CKPT = os.getenv("CKPT", "run/spark-ckpt")
+TOPIC = os.getenv("TOPIC", "wiki.changes")
+TABLE = os.getenv("TABLE", "wiki_window_counts")
 
 spark = (SparkSession.builder.appName("eventflow")
          .master("local[4]")
@@ -27,7 +29,7 @@ schema = T.StructType([
 ])
 
 raw = (spark.readStream.format("kafka")
-       .option("kafka.bootstrap.servers", KAFKA).option("subscribe", "wiki.changes")
+       .option("kafka.bootstrap.servers", KAFKA).option("subscribe", TOPIC)
        .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 200000).load())
 
 ev = (raw.select(F.from_json(F.col("value").cast("string"), schema).alias("e")).select("e.*")
@@ -41,7 +43,7 @@ agg = (ev.withWatermark("event_time", "2 minutes")
             F.sum("delta").alias("bytes_delta"))
        .select(F.col("w.start").alias("window_start"), "wiki", "type", "events", "bot_events", "bytes_delta"))
 
-UPSERT = """INSERT INTO wiki_window_counts (window_start,wiki,type,events,bot_events,bytes_delta)
+UPSERT = f"""INSERT INTO {TABLE} (window_start,wiki,type,events,bot_events,bytes_delta)
 VALUES (%s,%s,%s,%s,%s,%s)
 ON CONFLICT (window_start,wiki,type) DO UPDATE SET
  events=EXCLUDED.events, bot_events=EXCLUDED.bot_events, bytes_delta=EXCLUDED.bytes_delta"""

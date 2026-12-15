@@ -12,17 +12,28 @@ Wikimedia SSE ──► Go ingestor ──► Kafka (6 partitions, key=wiki) ─
                                           FastAPI + Redis (5s TTL) ┘  /top-wikis /timeseries /metrics
 ```
 
+## Quick start
+```bash
+scripts/setup.sh      # once: downloads Kafka/Go/k6/Prometheus/Grafana into .tools/, venvs, Kafka + Postgres init
+scripts/up.sh         # pipeline + API + Prometheus + Grafana (all bound to localhost)
+scripts/airflow.sh    # optional: always-on Airflow, hourly dbt marts
+scripts/down.sh       # stops exactly what the scripts started
+```
+Tests: `.venv/bin/python -m pytest tests` (9, no services needed) · `cd ingestor && go test ./...` (3) · `cd dbt && ../.venv/bin/dbt build --profiles-dir .` (4 data tests)
+
 ## Measured results (this laptop, 12 cores, everything on one machine)
 | Test | Result |
 |---|---|
 | Ingestor → Kafka, synthetic load (`-synthetic-rate 20000`, acks=all, lz4) | ~20,000 events/s sustained, ~500k records in 25 s |
-| API under k6 ramp 200→2000 req/s (45 s, 54k requests, 50/50 two endpoints, Redis cache), before Prometheus instrumentation | p95 = 3.1 ms, 0% errors |
-| Same test after adding per-request Prometheus histograms, with Prometheus + Grafana + Spark + Kafka all running on the same laptop | p95 = 47–104 ms across 3 runs, 0% errors (threshold of 50 ms failed in 2 of 3 runs) |
-| Crash recovery: `kill -9` Spark, restart from checkpoint | Postgres total = Kafka total (7945 = 7945), no duplicates, no loss |
+| API, k6 ramp 200→2000 req/s, 45 s, ~54k requests, Redis cache, idle laptop, no metrics | p95 3.1 ms, 0% errors |
+| Same test, full stack running (Spark, Kafka, Prometheus, Grafana), metrics **off** / **on** (2 runs each, `API_METRICS=0/1`) | p95 14.0 / 14.6 ms off vs 24.3 / 27.5 ms on, 0% errors |
+| Mid-batch crash: `scripts/crash_test.sh` kill -9s Spark (Python + JVM) while a batch is planned but uncommitted, restarts it, and compares against a no-crash run of the same 600k events | Identical output: 590 rows / 411,646 events in both runs, **0 differing rows**. On restart Spark replayed the uncommitted batch (batch 1), and the idempotent upsert absorbed it. Passed on both runs (592 rows on an earlier manual run). |
+
+What the latency numbers mean: running the rest of the stack on the same laptop roughly quadruples API p95 (3 → 14 ms), and per-request Prometheus histograms in multiprocess mode add another ~10–13 ms on top. An earlier, noisier run of the instrumented API reached 47–104 ms; the A/B above is the controlled measurement.
 
 ## Batch layer
 `dbt/` builds two marts (`wiki_hourly`, `wiki_leaderboard`) from the Spark output with 4 tests (6/6 pass).
-`airflow/dags/eventflow_marts.py` runs hourly: freshness check on the sink, then `dbt build`. `airflow dags test` succeeded end to end.
+`airflow/dags/eventflow_marts.py` runs hourly: freshness check on the sink (fails if no window in the last 15 min), then `dbt build`. `scripts/airflow.sh` runs Airflow 3 always-on (scheduler, DAG processor, UI on localhost:8081); verified: the scheduler created and ran the hourly `scheduled__` run on its own (success), alongside a manual trigger (success).
 
 ## Dashboard
 ![Grafana dashboard](docs/dashboard.jpg)
@@ -30,12 +41,15 @@ Wikimedia SSE ──► Go ingestor ──► Kafka (6 partitions, key=wiki) ─
 Grafana (port 3030) reads Prometheus (port 9190), which scrapes the ingestor and the API every 5 s.
 
 ## Honest limits
-- Adding the metrics made the API much slower in my test (see table). I suspect the multiprocess histogram plus a loaded laptop, but I did not isolate the cause.
+- **Late data is dropped.** Spark uses a 2-minute watermark. Events arriving more than 2 minutes behind the newest event seen are discarded. In the crash test (timestamps spread over 50 min, random order) this dropped 188,354 (31%) of 600,000 events, identically in both runs. Live Wikimedia data arrives nearly in order, so the effect there is small but not measured.
+- The ingestor resumes the Wikimedia stream with `Last-Event-ID` after a disconnect; a reconnect longer than the server's retention would still lose events.
 - One machine, single Kafka broker (replication factor 1), so "exactly-once" means idempotent upsert + checkpointed offsets, not a multi-node guarantee.
 - Real traffic is Wikimedia's public stream (tens of events/s). The 20k/s figure is synthetic and written to a separate topic (`wiki.synthetic`); it measures ingest-to-Kafka only, not Spark.
-- The crash test was done once, after Spark had caught up; it is not a mid-batch crash proof.
-- API is Python (FastAPI), the ingestor is Go. No Kubernetes/Helm. Airflow was verified with a single `airflow dags test` run, not a long-running scheduler.
+- API is Python (FastAPI), the ingestor is Go. No Kubernetes deployment (see below).
 - Load test hit its 2000 req/s target without saturating, so the real ceiling is unknown.
 
+## Not done: Kubernetes
+Not deployed to Kubernetes. Building container images needs Docker (or Podman), which this machine's user cannot run without being added to the `docker` group. I chose not to ship Dockerfiles or Helm charts that were never built or deployed.
+
 ## Layout
-`ingestor/` Go · `spark/stream.py` · `api/main.py` · `sql/schema.sql` · `loadtest/api.js` (k6) · `dbt/` · `airflow/dags/` · `monitoring/` (Prometheus + Grafana) · `scripts/up.sh`
+`ingestor/` Go (+ tests) · `spark/stream.py` · `api/main.py` · `tests/` (API) · `sql/schema.sql` · `config/` (Kafka) · `loadtest/api.js` (k6) · `dbt/` · `airflow/dags/` · `monitoring/` (Prometheus + Grafana) · `scripts/` (setup, up, down, airflow, crash_test, restart_api)

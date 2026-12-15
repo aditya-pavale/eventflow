@@ -1,0 +1,11 @@
+# versions tested together on Python 3.14
+fastapi==0.168.1
+uvicorn==0.57.0
+redis==8.2.1
+psycopg2-binary==2.9.13
+prometheus_client==0.26.0
+pyspark==4.3.0
+dbt-core==1.13.0b1
+dbt-postgres==1.11.0
+pytest==9.2.0
+httpx==0.29.0

@@ -11,8 +11,10 @@ import redis
 from fastapi import FastAPI, Query, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest, multiprocess
 
+# maxconn = 40 matches the default threadpool size for sync FastAPI routes; a smaller
+# pool raises PoolError (HTTP 500) when more than maxconn cache misses run at once.
 pool = psycopg2.pool.ThreadedConnectionPool(
-    2, 20, host="/tmp/evpg", port=5433, user="ev", dbname="ev")
+    2, 40, host="/tmp/evpg", port=5433, user="ev", dbname="ev")
 r = redis.Redis(port=int(os.getenv("REDIS_PORT", 6380)), decode_responses=True)
 TTL = 5
 
@@ -23,13 +25,16 @@ REQ = Histogram("api_request_seconds", "request latency", ["path"],
 app = FastAPI(title="eventflow")
 
 
-@app.middleware("http")
 async def timing(request: Request, call_next):
     t = time.perf_counter()
     resp = await call_next(request)
     if request.url.path != "/metrics":
         REQ.labels(request.url.path).observe(time.perf_counter() - t)
     return resp
+
+
+if os.getenv("API_METRICS", "1") == "1":
+    app.middleware("http")(timing)
 
 
 def cached(key: str, sql: str, params: tuple, endpoint: str):

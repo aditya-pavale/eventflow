@@ -48,7 +48,7 @@ func main() {
 	brokers := flag.String("brokers", "localhost:9092", "kafka brokers")
 	topic := flag.String("topic", "wiki.changes", "topic")
 	synth := flag.Int("synthetic-rate", 0, "if >0, emit N synthetic events/s instead of reading Wikimedia (load testing)")
-	metrics := flag.String("metrics", ":9101", "metrics listen addr")
+	metrics := flag.String("metrics", "127.0.0.1:9101", "metrics listen addr")
 	flag.Parse()
 
 	cl, err := kgo.NewClient(
@@ -96,18 +96,24 @@ func main() {
 		runSynthetic(*synth, send)
 		return
 	}
+	lastID := ""
 	for {
-		if err := readSSE(send); err != nil {
+		if err := readSSE(send, &lastID); err != nil {
 			log.Printf("sse error: %v; reconnecting in 3s", err)
 		}
 		time.Sleep(3 * time.Second)
 	}
 }
 
-func readSSE(send func(event)) error {
+// readSSE streams events; lastID is the SSE id of the last event seen, sent back as
+// Last-Event-ID on reconnect so the server resumes instead of skipping events.
+func readSSE(send func(event), lastID *string) error {
 	req, _ := http.NewRequest("GET", sseURL, nil)
 	req.Header.Set("User-Agent", "eventflow-portfolio/1.0")
 	req.Header.Set("Accept", "text/event-stream")
+	if *lastID != "" {
+		req.Header.Set("Last-Event-ID", *lastID)
+	}
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
 		return err
@@ -120,16 +126,27 @@ func readSSE(send func(event)) error {
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		if strings.HasPrefix(line, "id: ") {
+			*lastID = line[4:]
 			continue
 		}
-		var c change
-		if json.Unmarshal([]byte(line[6:]), &c) != nil || c.Wiki == "" {
-			continue
+		if e, ok := parseData(line); ok {
+			send(e)
 		}
-		send(event{c.Wiki, c.Type, c.User, c.Bot, c.Title, c.Ts, c.Length.New - c.Length.Old})
 	}
 	return sc.Err()
+}
+
+// parseData turns one SSE "data: {...}" line into an event; ok=false for anything else.
+func parseData(line string) (event, bool) {
+	if !strings.HasPrefix(line, "data: ") {
+		return event{}, false
+	}
+	var c change
+	if json.Unmarshal([]byte(line[6:]), &c) != nil || c.Wiki == "" {
+		return event{}, false
+	}
+	return event{c.Wiki, c.Type, c.User, c.Bot, c.Title, c.Ts, c.Length.New - c.Length.Old}, true
 }
 
 func runSynthetic(rate int, send func(event)) {
