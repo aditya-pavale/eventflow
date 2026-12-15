@@ -1,0 +1,9 @@
+version: 2
+models:
+  - name: wiki_hourly
+    columns:
+      - {name: wiki, tests: [not_null]}
+      - {name: events, tests: [not_null]}
+  - name: wiki_leaderboard
+    columns:
+      - {name: wiki, tests: [unique, not_null]}

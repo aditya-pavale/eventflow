@@ -1,0 +1,4 @@
+eventflow:
+  target: dev
+  outputs:
+    dev: {type: postgres, host: /tmp/evpg, port: 5433, user: ev, password: "", dbname: ev, schema: marts, threads: 2}

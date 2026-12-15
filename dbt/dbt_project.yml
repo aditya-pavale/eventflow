@@ -1,0 +1,7 @@
+name: eventflow
+version: "1.0"
+profile: eventflow
+model-paths: [models]
+models:
+  eventflow:
+    marts: {+materialized: table}

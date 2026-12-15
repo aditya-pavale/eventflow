@@ -1,0 +1,3 @@
+apiVersion: 1
+providers:
+  - {name: eventflow, type: file, options: {path: ../../monitoring/dashboards}}

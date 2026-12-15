@@ -1,0 +1,8 @@
+.tools/
+.venv/
+run/
+bin-ingestor
+__pycache__/
+.venv-af/
+dbt/target/
+dbt/logs/
