@@ -41,7 +41,7 @@ What the latency numbers mean: running the rest of the stack on the same laptop 
 Grafana (port 3030) reads Prometheus (port 9190), which scrapes the ingestor and the API every 5 s.
 
 ## Honest limits
-- **Late data is dropped.** Spark uses a 2-minute watermark. Events arriving more than 2 minutes behind the newest event seen are discarded. In the crash test (timestamps spread over 50 min, random order) this dropped 188,354 (31%) of 600,000 events, identically in both runs. Live Wikimedia data arrives nearly in order, so the effect there is small but not measured.
+- **Late data is dropped.** Spark uses a 2-minute watermark. Events arriving more than 2 minutes behind the newest event seen are discarded. In the crash test (timestamps spread over 50 min, random order) this dropped 188,354 (31%) of 600,000 events, identically in both runs. On live Wikimedia data it is negligible: replaying 135,307 real events in Kafka arrival order, 6 (0.004%) arrived more than 2 minutes behind the newest event seen. Event-time → Kafka delay was p50 1 s, p99 7 s, p99.9 45 s. (Spark advances the watermark per micro-batch, so its actual drop is at most this.)
 - The ingestor resumes the Wikimedia stream with `Last-Event-ID` after a disconnect; a reconnect longer than the server's retention would still lose events.
 - One machine, single Kafka broker (replication factor 1), so "exactly-once" means idempotent upsert + checkpointed offsets, not a multi-node guarantee.
 - Real traffic is Wikimedia's public stream (tens of events/s). The 20k/s figure is synthetic and written to a separate topic (`wiki.synthetic`); it measures ingest-to-Kafka only, not Spark.
